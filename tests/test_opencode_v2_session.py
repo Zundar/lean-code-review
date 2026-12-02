@@ -164,7 +164,8 @@ assert.equal(modelRequests, ["none", "mcp", "hostile-ambient", "model-drift"].in
                             capture_output=True, text=True, timeout=10)
     assert result.returncode == 0, result.stderr
     if failure == 'none':
-        for verdict in ['PASS', 'F1 | Important: preserve exact binding', 'NEEDS_EVIDENCE: missing artifact']:
+        for verdict in ['PASS', 'F3 | Important | index.ts::runReview | binding | drift | preserve exact binding',
+                        'NEEDS_EVIDENCE: missing artifact']:
             result = subprocess.run([node, str(runner), failure, str(tmp_path), 'tool', verdict],
                                     env={'PATH': f'{bin_dir}:/usr/bin:/bin', 'HOME': str(tmp_path)},
                                     capture_output=True, text=True, timeout=10)

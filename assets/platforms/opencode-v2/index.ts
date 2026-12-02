@@ -56,7 +56,13 @@ function safeStructuredOutput(output: string): string | undefined {
     if (/^F[1-9][0-9]* \|/u.test(verdict)) {
       // Redact fields independently so credentials never consume a finding delimiter or the next ID.
       if (verdict.length <= MAX_TEXT) {
-        const clean = verdict.split("\n").map(row => row.split(" | ").map(redact).join(" | ")).join("\n")
+        const rows = verdict.split("\n").map(row => row.split(" | ").map(redact))
+        if (rows.some(row => {
+          const location = row[2] ?? ""
+          const separator = location.indexOf("::")
+          return row.length !== 6 || separator < 1 || separator + 2 === location.length
+        })) return JSON.stringify({ verdict: "BLOCKED", reason: "finding location could not be preserved during redaction" })
+        const clean = rows.map(row => row.join(" | ")).join("\n")
         if (clean.length <= MAX_TEXT) return JSON.stringify({ verdict: clean, ...scrub(metadata) as object })
       }
       return JSON.stringify({ verdict: "BLOCKED", reason: "finding verdict exceeds output limit" })
