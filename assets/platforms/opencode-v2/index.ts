@@ -7,6 +7,7 @@ import { bindSession, reviewEnvironment } from "./binding.mjs"
 import { registerReviewerTools } from "./reviewer.ts"
 
 const MAX_OUTPUT = 1024 * 1024
+const MAX_TEXT = 4096
 const TIMEOUT_MS = 900_000
 const SECRET_KEY = /(?:^|[_-])(?:api[_-]?key|access[_-]?token|refresh[_-]?token|token|secret|password|authorization)(?:$|[_-])/iu
 const pluginPath = realpathSync(fileURLToPath(import.meta.url))
@@ -35,14 +36,14 @@ function redact(value: string): string {
     .replace(/\b(api[_-]?key|access[_-]?token|refresh[_-]?token|token|secret|password|authorization)\s*[:=]\s*([^\s,'"}\]]+)/giu, "$1=[REDACTED]")
     .replace(/https?:\/\/[^/@\s]+:[^/@\s]+@/giu, "https://[REDACTED]@")
     .replace(/([?&](?:key|token|secret|password|authorization)=)[^&\s]+/giu, "$1[REDACTED]")
-    .slice(0, 4096)
+    .slice(0, MAX_TEXT)
 }
 
 function safeStructuredOutput(output: string): string | undefined {
   try {
     const value: unknown = JSON.parse(output)
     if (!value || typeof value !== "object" || Array.isArray(value)
-        || typeof (value as { verdict?: unknown }).verdict !== "string") return
+        || !("verdict" in value) || typeof value.verdict !== "string") return
     const scrub = (item: unknown): unknown => {
       if (Array.isArray(item)) return item.map(scrub)
       if (!item || typeof item !== "object") return typeof item === "string" ? redact(item) : item
@@ -50,6 +51,15 @@ function safeStructuredOutput(output: string): string | undefined {
         key,
         SECRET_KEY.test(key.replace(/([a-z0-9])([A-Z])/gu, "$1_$2")) ? "[REDACTED]" : scrub(child),
       ]))
+    }
+    const { verdict, ...metadata } = value
+    if (/^F[1-9][0-9]* \|/u.test(verdict)) {
+      // Redact fields independently so credentials never consume a finding delimiter or the next ID.
+      if (verdict.length <= MAX_TEXT) {
+        const clean = verdict.split("\n").map(row => row.split(" | ").map(redact).join(" | ")).join("\n")
+        if (clean.length <= MAX_TEXT) return JSON.stringify({ verdict: clean, ...scrub(metadata) as object })
+      }
+      return JSON.stringify({ verdict: "BLOCKED", reason: "finding verdict exceeds output limit" })
     }
     return JSON.stringify(scrub(value))
   } catch {

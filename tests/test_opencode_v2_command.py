@@ -49,6 +49,14 @@ assert.equal(await command(`printf '%s' '{"verdict":"BLOCKED","reason":"prefligh
   '{"verdict":"BLOCKED","reason":"preflight","usage":{"input_tokens":123,"cached_input_tokens":45,"output_tokens":67},"apiKey":"[REDACTED]"}')
 assert.equal(await command(`printf '%s' '{"verdict":"NEEDS_EVIDENCE","reason":"F1"}'; exit 2`),
   '{"verdict":"NEEDS_EVIDENCE","reason":"F1"}')
+const finding2 = "F2 | Important | adapter::finish | contract | --token private-value | remove --token"
+const finding3 = "F3 | Important | adapter::finish | contract | evidence | correction"
+const findings = await command(`printf '%s' '${JSON.stringify({ verdict: finding2 + "\\n" + finding3 })}'`)
+assert.equal(JSON.parse(findings).verdict, finding2.replace("private-value", "[REDACTED]") + "\\n" + finding3)
+const oversized = finding2 + "x".repeat(4096) + "\\n" + finding3
+const bounded = JSON.parse(await command(`printf '%s' '${JSON.stringify({ verdict: oversized })}'`))
+assert.equal(bounded.verdict, "BLOCKED")
+assert.match(bounded.reason, /output limit/)
 const usage = await command(`echo 'usage: lean-review --token private-value' >&2; echo 'error: bad option' >&2; exit 2`)
 assert.match(usage, /usage: lean-review --token \\[REDACTED\\]/)
 assert.match(usage, /bad option/)

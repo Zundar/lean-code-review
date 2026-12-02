@@ -165,7 +165,8 @@ def test_v2_parent_service_freezes_artifact_and_rechecks_it_on_finish(tmp_path, 
     assert 'base:' + args.base in frozen['packet']
     assert 'Target repository for nearby context: ' + str(repo) in frozen['packet']
     finding = 'F3 | Important | adapters/runtime.py::v2_finish | contract | evidence | correction'
-    for verdict in ('unknown', 'F3 | invalid', f'{finding}\n{finding}', f'PASS\n{finding}'):
+    for verdict in ('unknown', 'F3 | invalid', f'{finding}\n{finding}', f'PASS\n{finding}',
+                    f'NEEDS_EVIDENCE: missing log\n{finding}'):
         with pytest.raises(launch.Blocked, match='valid final verdict'):
             launch.v2_finish(Path(frozen['runtime']), {'session': 'ses-reviewer', 'verdict': verdict, **identity})
     artifact.write_text('changed after reviewer request')

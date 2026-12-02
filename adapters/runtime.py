@@ -488,8 +488,11 @@ def v2_finish(runtime: Path, outcome: dict) -> dict:
     if not isinstance(outcome, dict) or not isinstance(outcome.get('session'), str) or not outcome['session'].startswith('ses'):
         raise Blocked('V2 reviewer session identity is missing')
     verdict = outcome.get('verdict')
-    if not isinstance(verdict, str) or (verdict != 'PASS' and not verdict.startswith('NEEDS_EVIDENCE')
-                                        and not valid_findings(verdict.split('\n'))):
+    if isinstance(verdict, str) and verdict.startswith('NEEDS_EVIDENCE'):
+        valid = not any(re.match(r'\s*(?:PASS\s*$|F[0-9]+\s*\|)', line) for line in verdict.splitlines()[1:])
+    else:
+        valid = isinstance(verdict, str) and (verdict == 'PASS' or valid_findings(verdict.split('\n')))
+    if not valid:
         raise Blocked('V2 reviewer returned no valid final verdict')
     result = {**state, 'session': outcome['session'], 'verdict': verdict,
               'runtime': str(runtime), 'observed': {'model': state['model'],
