@@ -164,17 +164,19 @@ def test_v2_parent_service_freezes_artifact_and_rechecks_it_on_finish(tmp_path, 
     assert f'sha256:{args.sha256}' in frozen['packet']
     assert 'base:' + args.base in frozen['packet']
     assert 'Target repository for nearby context: ' + str(repo) in frozen['packet']
-    with pytest.raises(launch.Blocked, match='valid final verdict'):
-        launch.v2_finish(Path(frozen['runtime']), {'session': 'ses-reviewer', 'verdict': 'unknown', **identity})
+    finding = 'F3 | Important | adapters/runtime.py::v2_finish | contract | evidence | correction'
+    for verdict in ('unknown', 'F3 | invalid', f'{finding}\n{finding}', f'PASS\n{finding}'):
+        with pytest.raises(launch.Blocked, match='valid final verdict'):
+            launch.v2_finish(Path(frozen['runtime']), {'session': 'ses-reviewer', 'verdict': verdict, **identity})
     artifact.write_text('changed after reviewer request')
     with pytest.raises(launch.Blocked, match='review bytes'):
         launch.v2_finish(Path(frozen['runtime']), {'session': 'ses-reviewer', 'verdict': 'PASS', **identity})
     artifact.write_text('small immutable diff')
-    result = launch.v2_finish(Path(frozen['runtime']), {'session': 'ses-reviewer', 'verdict': 'PASS',
+    result = launch.v2_finish(Path(frozen['runtime']), {'session': 'ses-reviewer', 'verdict': finding,
                                                        'variant': 'medium', **identity})
     assert result['session'] == 'ses-reviewer'
     assert result['model'] == 'openai/model-a'
-    assert result['verdict'] == 'PASS'
+    assert result['verdict'] == finding
     assert {key: result[key] for key in identity} == identity
 
 

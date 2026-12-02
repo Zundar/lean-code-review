@@ -719,6 +719,9 @@ def test_codex_binds_observed_model_and_rejects_missing_or_mismatched(tmp_path, 
     monkeypatch.setenv('CODEX_THREAD_ID', thread_id)
     observed_model = ['model-a']
     requested_model = ['model-a']
+    finding = 'F1 | Important | adapters/runtime.py::review | contract | evidence | correction'
+    remaining = [finding.replace('F1 |', f'F{number} |') for number in (2, 3)]
+    outcome_text = codex_outcome_text('FINDING', findings=[finding, *remaining])
     calls = []
     args = SimpleNamespace(repo=repo, artifact=artifact,
                            sha256=hashlib.sha256(artifact.read_bytes()).hexdigest(),
@@ -742,7 +745,7 @@ def test_codex_binds_observed_model_and_rejects_missing_or_mismatched(tmp_path, 
             context.write_text(json.dumps({'type': 'session_meta', 'payload': {'id': 'session'}})
                                + '\n' + turn)
         events = [{'type': 'thread.started', 'thread_id': 'session'},
-                  {'type': 'item.completed', 'item': {'type': 'agent_message', 'text': codex_outcome_text()}}]
+                  {'type': 'item.completed', 'item': {'type': 'agent_message', 'text': outcome_text}}]
         (runtime / f'{stem}.jsonl').write_text('\n'.join(map(json.dumps, events)))
         return events
 
@@ -784,14 +787,19 @@ def test_codex_binds_observed_model_and_rejects_missing_or_mismatched(tmp_path, 
         json.dumps({'type': 'session_meta', 'payload': {'id': thread_id}}) + '\n'
         + json.dumps({'type': 'turn_context', 'payload': {'model': 'model-b', 'effort': 'high'}}) + '\n')
     args.resume = Path(result['runtime'])
+    outcome_text = codex_outcome_text('FINDING', findings=remaining)
     resumed = launch.review(args)
     assert resumed['model'] == 'model-a' and resumed['session'] == result['session']
+    assert resumed['verdict'] == '\n'.join(remaining)
+    assert resumed['review_outcome']['verdict'] == 'FINDING'
+    assert resumed['review_outcome']['findings'] == remaining
     assert calls[0].count('resume') == calls[1].count('resume') == 0
     assert calls[2][calls[2].index('resume') + 1] == 'session'
     assert 'model="model-a"' in calls[2]
 
     # Explicit override wins and remains fail-closed on an observed mismatch.
     args.resume = None
+    outcome_text = codex_outcome_text()
     monkeypatch.delenv('CODEX_THREAD_ID')
     args.model = 'model-b'
     requested_model[0] = 'model-b'
