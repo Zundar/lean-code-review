@@ -145,7 +145,10 @@ def test_two_session_metadata_has_no_cross_session_state():
     assert b.result()['model']['id'] == 'model-b'
 
 
-def test_v2_parent_service_freezes_artifact_and_rechecks_it_on_finish(tmp_path, monkeypatch):
+@pytest.mark.parametrize('evidence', (None, 'attach the trace for `F3 | Important |`',
+                                     'attach the log with `check | PASS | done`',
+                                     'attach the log with ``check | PASS | `done` ``'))
+def test_v2_parent_service_freezes_artifact_and_rechecks_it_on_finish(tmp_path, monkeypatch, evidence):
     repo = tmp_path / 'repo'
     subprocess.run(['git', 'init', '-q', str(repo)], check=True)
     artifact = repo / 'diff.patch'
@@ -164,17 +167,25 @@ def test_v2_parent_service_freezes_artifact_and_rechecks_it_on_finish(tmp_path, 
     assert f'sha256:{args.sha256}' in frozen['packet']
     assert 'base:' + args.base in frozen['packet']
     assert 'Target repository for nearby context: ' + str(repo) in frozen['packet']
-    with pytest.raises(launch.Blocked, match='valid final verdict'):
-        launch.v2_finish(Path(frozen['runtime']), {'session': 'ses-reviewer', 'verdict': 'unknown', **identity})
+    finding = 'F3 | Important | adapters/runtime.py::v2_finish | contract | evidence | correction'
+    for verdict in ('unknown', 'F3 | invalid', f'{finding}\n{finding}', f'PASS\n{finding}',
+                    f'NEEDS_EVIDENCE: missing log\n{finding}', f'NEEDS_EVIDENCE: {finding}',
+                    f'NEEDS_EVIDENCE | missing log | {finding}', 'NEEDS_EVIDENCE: PASS',
+                    'NEEDS_EVIDENCE | missing log | PASS', 'NEEDS_EVIDENCE | missing log |  PASS',
+                    r'NEEDS_EVIDENCE: show the literal \` in the header | PASS | include \` in the footer',
+                    f'NEEDS_EVIDENCE: Missing log. {finding}'):
+        with pytest.raises(launch.Blocked, match='valid final verdict'):
+            launch.v2_finish(Path(frozen['runtime']), {'session': 'ses-reviewer', 'verdict': verdict, **identity})
     artifact.write_text('changed after reviewer request')
     with pytest.raises(launch.Blocked, match='review bytes'):
         launch.v2_finish(Path(frozen['runtime']), {'session': 'ses-reviewer', 'verdict': 'PASS', **identity})
     artifact.write_text('small immutable diff')
-    result = launch.v2_finish(Path(frozen['runtime']), {'session': 'ses-reviewer', 'verdict': 'PASS',
+    verdict = finding if evidence is None else f'NEEDS_EVIDENCE: {evidence}'
+    result = launch.v2_finish(Path(frozen['runtime']), {'session': 'ses-reviewer', 'verdict': verdict,
                                                        'variant': 'medium', **identity})
     assert result['session'] == 'ses-reviewer'
     assert result['model'] == 'openai/model-a'
-    assert result['verdict'] == 'PASS'
+    assert result['verdict'] == verdict
     assert {key: result[key] for key in identity} == identity
 
 

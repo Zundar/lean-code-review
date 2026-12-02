@@ -167,6 +167,23 @@ def codex_command(root: Path, runtime: Path, depth: str, selection: dict,
     return argv
 
 
+def valid_findings(findings: list[str]) -> bool:
+    finding_ids = set()
+    for finding in findings:
+        if '\n' in finding or '\r' in finding or finding.count(' | ') != 5:
+            return False
+        identifier, severity, location, contract, evidence, correction = finding.split(' | ')
+        if (not re.fullmatch(r'F[1-9][0-9]*', identifier)
+                or identifier in finding_ids or severity not in ('Critical', 'Important')):
+            return False
+        finding_ids.add(identifier)
+        path, separator, symbol = location.partition('::')
+        if (not separator or not path or not symbol
+                or any(not part or part != part.strip() for part in (location, contract, evidence, correction))):
+            return False
+    return bool(findings)
+
+
 def codex_review_outcome(raw: str) -> tuple[str, dict]:
     def unique_object(pairs):
         outcome = {}
@@ -204,20 +221,8 @@ def codex_review_outcome(raw: str) -> tuple[str, dict]:
     if verdict == 'FINDING':
         if needs or not findings:
             raise Blocked('Codex reviewer returned contradictory structured verdict')
-        finding_ids = set()
-        for finding in findings:
-            if '\n' in finding or '\r' in finding or finding.count(' | ') != 5:
-                raise Blocked('Codex reviewer returned malformed finding')
-            parts = finding.split(' | ', 5)
-            if (len(parts) != 6 or not re.fullmatch(r'F[1-9][0-9]*', parts[0])
-                    or parts[0] in finding_ids or parts[1] not in ('Critical', 'Important')):
-                raise Blocked('Codex reviewer returned malformed finding')
-            finding_ids.add(parts[0])
-            path, separator, symbol = parts[2].partition('::')
-            if (any(part != part.strip() for part in parts)
-                    or not separator or not path or not symbol
-                    or any(not part.strip() for part in parts[3:])):
-                raise Blocked('Codex reviewer returned malformed finding')
+        if not valid_findings(findings):
+            raise Blocked('Codex reviewer returned malformed finding')
         return '\n'.join(findings), outcome
     raise Blocked('Codex reviewer returned malformed structured verdict')
 
@@ -467,6 +472,32 @@ def v2_prepare(args) -> dict:
             **identity}
 
 
+def mask_evidence_code_pipes(line: str) -> str:
+    runs = []
+    end = 0
+    while (start := line.find('`', end)) >= 0:
+        end = start + 1
+        while line[end:end + 1] == '`':
+            end += 1
+        runs.append((start, end))
+    closers, spans = {}, {}
+    for start, end in reversed(runs):
+        before = start
+        while before and line[before - 1] == '\\':
+            before -= 1
+        opener = start + (start - before) % 2
+        if end - opener in closers:
+            spans[opener] = closers[end - opener]
+        closers[end - start] = end
+    cursor = 0
+    parts = []
+    for start, end in reversed(spans.items()):
+        if start >= cursor:
+            parts.extend((line[cursor:start], line[start:end].replace('|', '\0')))
+            cursor = end
+    return ''.join(parts) + line[cursor:]
+
+
 def v2_finish(runtime: Path, outcome: dict) -> dict:
     cache = (Path.home() / '.cache/lean-code-review').resolve()
     if (runtime.is_symlink() or runtime.resolve(strict=True).parent != cache
@@ -483,7 +514,21 @@ def v2_finish(runtime: Path, outcome: dict) -> dict:
     if not isinstance(outcome, dict) or not isinstance(outcome.get('session'), str) or not outcome['session'].startswith('ses'):
         raise Blocked('V2 reviewer session identity is missing')
     verdict = outcome.get('verdict')
-    if verdict != 'PASS' and (not isinstance(verdict, str) or not verdict.startswith(('NEEDS_EVIDENCE', 'F1 |'))):
+    if isinstance(verdict, str) and verdict.startswith('NEEDS_EVIDENCE'):
+        evidence = verdict.removeprefix('NEEDS_EVIDENCE')
+        valid = not evidence or evidence[0] in ' \t\r\n:|'
+        for line in evidence.lstrip(' \t:|').splitlines():
+            # Quoted inline code is evidence, not a second verdict.
+            fields = mask_evidence_code_pipes(line).split(' | ')
+            if any(field.strip() == 'PASS' for field in fields) or any(
+                valid_findings([' | '.join((identifier, *fields[start + 1:start + 6]))])
+                for start, field in enumerate(fields[:-5]) for identifier in field.rsplit(maxsplit=1)[-1:]
+            ):
+                valid = False
+                break
+    else:
+        valid = isinstance(verdict, str) and (verdict == 'PASS' or valid_findings(verdict.split('\n')))
+    if not valid:
         raise Blocked('V2 reviewer returned no valid final verdict')
     result = {**state, 'session': outcome['session'], 'verdict': verdict,
               'runtime': str(runtime), 'observed': {'model': state['model'],
@@ -672,7 +717,7 @@ def review(args) -> dict:
         raise Blocked('canonical reviewer bytes changed during review')
     if previous and session != previous['session']:
         raise Blocked('recheck replaced reviewer session')
-    if verdict != 'PASS' and not verdict.startswith(('NEEDS_EVIDENCE', 'F1 |')):
+    if review_outcome is None and verdict != 'PASS' and not verdict.startswith(('NEEDS_EVIDENCE', 'F1 |')):
         raise Blocked(f'reviewer returned no valid final verdict; inspect {runtime}')
     state = {**selection, 'depth': args.depth, 'repo': str(repo), 'session': session,
              'target': target,
