@@ -146,7 +146,8 @@ def test_two_session_metadata_has_no_cross_session_state():
 
 
 @pytest.mark.parametrize('evidence', (None, 'attach the trace for `F3 | Important |`',
-                                     'attach the log with `check | PASS | done`'))
+                                     'attach the log with `check | PASS | done`',
+                                     'attach the log with ``check | PASS | `done` ``'))
 def test_v2_parent_service_freezes_artifact_and_rechecks_it_on_finish(tmp_path, monkeypatch, evidence):
     repo = tmp_path / 'repo'
     subprocess.run(['git', 'init', '-q', str(repo)], check=True)
@@ -171,6 +172,7 @@ def test_v2_parent_service_freezes_artifact_and_rechecks_it_on_finish(tmp_path, 
                     f'NEEDS_EVIDENCE: missing log\n{finding}', f'NEEDS_EVIDENCE: {finding}',
                     f'NEEDS_EVIDENCE | missing log | {finding}', 'NEEDS_EVIDENCE: PASS',
                     'NEEDS_EVIDENCE | missing log | PASS', 'NEEDS_EVIDENCE | missing log |  PASS',
+                    r'NEEDS_EVIDENCE: show the literal \` in the header | PASS | include \` in the footer',
                     f'NEEDS_EVIDENCE: Missing log. {finding}'):
         with pytest.raises(launch.Blocked, match='valid final verdict'):
             launch.v2_finish(Path(frozen['runtime']), {'session': 'ses-reviewer', 'verdict': verdict, **identity})

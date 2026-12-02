@@ -472,6 +472,32 @@ def v2_prepare(args) -> dict:
             **identity}
 
 
+def mask_evidence_code_pipes(line: str) -> str:
+    runs = []
+    end = 0
+    while (start := line.find('`', end)) >= 0:
+        end = start + 1
+        while line[end:end + 1] == '`':
+            end += 1
+        runs.append((start, end))
+    closers, spans = {}, {}
+    for start, end in reversed(runs):
+        before = start
+        while before and line[before - 1] == '\\':
+            before -= 1
+        opener = start + (start - before) % 2
+        if end - opener in closers:
+            spans[opener] = closers[end - opener]
+        closers[end - start] = end
+    cursor = 0
+    parts = []
+    for start, end in reversed(spans.items()):
+        if start >= cursor:
+            parts.extend((line[cursor:start], line[start:end].replace('|', '\0')))
+            cursor = end
+    return ''.join(parts) + line[cursor:]
+
+
 def v2_finish(runtime: Path, outcome: dict) -> dict:
     cache = (Path.home() / '.cache/lean-code-review').resolve()
     if (runtime.is_symlink() or runtime.resolve(strict=True).parent != cache
@@ -493,9 +519,7 @@ def v2_finish(runtime: Path, outcome: dict) -> dict:
         valid = not evidence or evidence[0] in ' \t\r\n:|'
         for line in evidence.lstrip(' \t:|').splitlines():
             # Quoted inline code is evidence, not a second verdict.
-            spans = line.split('`')
-            spans[1:-1:2] = [''] * ((len(spans) - 1) // 2)
-            fields = '`'.join(spans).split(' | ')
+            fields = mask_evidence_code_pipes(line).split(' | ')
             if any(field.strip() == 'PASS' for field in fields) or any(
                 valid_findings([' | '.join((identifier, *fields[start + 1:start + 6]))])
                 for start, field in enumerate(fields[:-5]) for identifier in field.rsplit(maxsplit=1)[-1:]
