@@ -489,11 +489,15 @@ def v2_finish(runtime: Path, outcome: dict) -> dict:
         raise Blocked('V2 reviewer session identity is missing')
     verdict = outcome.get('verdict')
     if isinstance(verdict, str) and verdict.startswith('NEEDS_EVIDENCE'):
-        evidence = verdict.removeprefix('NEEDS_EVIDENCE').lstrip(' \t:|')
-        valid = not any(
-            re.match(r'[ \t]*(?:PASS[ \t]*$|F[0-9]+[ \t]*\|)', line)
-            or re.search(r'\bF[0-9]+[ \t]*\|[ \t]*(?:Critical|Important)[ \t]*\|', line)
-            for line in evidence.splitlines())
+        evidence = verdict.removeprefix('NEEDS_EVIDENCE')
+        valid = not evidence or evidence[0] in ' \t\r\n:|'
+        for line in evidence.lstrip(' \t:|').splitlines():
+            fields = line.strip().split(' | ')
+            if 'PASS' in fields or any(
+                valid_findings([' | '.join(fields[start:start + 6])]) for start in range(len(fields) - 5)
+            ):
+                valid = False
+                break
     else:
         valid = isinstance(verdict, str) and (verdict == 'PASS' or valid_findings(verdict.split('\n')))
     if not valid:

@@ -168,14 +168,15 @@ def test_v2_parent_service_freezes_artifact_and_rechecks_it_on_finish(tmp_path, 
     finding = 'F3 | Important | adapters/runtime.py::v2_finish | contract | evidence | correction'
     for verdict in ('unknown', 'F3 | invalid', f'{finding}\n{finding}', f'PASS\n{finding}',
                     f'NEEDS_EVIDENCE: missing log\n{finding}', f'NEEDS_EVIDENCE: {finding}',
-                    f'NEEDS_EVIDENCE | missing log | {finding}', 'NEEDS_EVIDENCE: PASS'):
+                    f'NEEDS_EVIDENCE | missing log | {finding}', 'NEEDS_EVIDENCE: PASS',
+                    'NEEDS_EVIDENCE | missing log | PASS'):
         with pytest.raises(launch.Blocked, match='valid final verdict'):
             launch.v2_finish(Path(frozen['runtime']), {'session': 'ses-reviewer', 'verdict': verdict, **identity})
     artifact.write_text('changed after reviewer request')
     with pytest.raises(launch.Blocked, match='review bytes'):
         launch.v2_finish(Path(frozen['runtime']), {'session': 'ses-reviewer', 'verdict': 'PASS', **identity})
     artifact.write_text('small immutable diff')
-    verdict = finding if kind == 'finding' else 'NEEDS_EVIDENCE: missing log for `F3 |`\nPlease attach the trace.'
+    verdict = finding if kind == 'finding' else 'NEEDS_EVIDENCE: attach the trace for `F3 | Important |`'
     result = launch.v2_finish(Path(frozen['runtime']), {'session': 'ses-reviewer', 'verdict': verdict,
                                                        'variant': 'medium', **identity})
     assert result['session'] == 'ses-reviewer'
