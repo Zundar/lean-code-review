@@ -492,9 +492,13 @@ def v2_finish(runtime: Path, outcome: dict) -> dict:
         evidence = verdict.removeprefix('NEEDS_EVIDENCE')
         valid = not evidence or evidence[0] in ' \t\r\n:|'
         for line in evidence.lstrip(' \t:|').splitlines():
-            fields = line.strip().split(' | ')
-            if 'PASS' in fields or any(
-                valid_findings([' | '.join(fields[start:start + 6])]) for start in range(len(fields) - 5)
+            # Quoted inline code is evidence, not a second verdict.
+            spans = line.split('`')
+            spans[1:-1:2] = [''] * ((len(spans) - 1) // 2)
+            fields = '`'.join(spans).split(' | ')
+            if any(field.strip() == 'PASS' for field in fields) or any(
+                valid_findings([' | '.join((identifier, *fields[start + 1:start + 6]))])
+                for start, field in enumerate(fields[:-5]) for identifier in field.rsplit(maxsplit=1)[-1:]
             ):
                 valid = False
                 break
